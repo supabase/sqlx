@@ -125,17 +125,23 @@ pub async fn connector(tls_config: TlsConfig<'_>) -> Result<RustlsConnector, Err
         not(feature = "_tls-rustls-ring-webpki"),
         not(feature = "_tls-rustls-ring-native-roots")
     ))]
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let provider = {
+        use rustls::crypto::aws_lc_rs::{default_provider, kx_group};
+
+        let mut provider = default_provider();
+        provider.kx_groups = vec![kx_group::X25519MLKEM768];
+        Arc::new(provider)
+    };
     #[cfg(any(
         feature = "_tls-rustls-ring-webpki",
         feature = "_tls-rustls-ring-native-roots"
     ))]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
 
-    // Unwrapping is safe here because we use a default provider.
+    // The experimental client can only negotiate the standardized TLS 1.3 hybrid group.
     let config = ClientConfig::builder_with_provider(provider.clone())
-        .with_safe_default_protocol_versions()
-        .unwrap();
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(Error::tls)?;
 
     // authentication using user's key and its associated certificate
     let user_auth = match (tls_config.client_cert_path, tls_config.client_key_path) {
