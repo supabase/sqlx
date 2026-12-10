@@ -3,6 +3,8 @@ use std::fmt::{self, Debug, Formatter};
 use std::future::Future;
 use std::sync::Arc;
 
+use sqlx_core::net::tls::TlsNegotiation;
+
 use crate::HashMap;
 
 use crate::common::StatementCache;
@@ -85,6 +87,11 @@ pub(crate) struct TableData {
 }
 
 impl PgConnection {
+    /// Returns the TLS protocol and named group for this physical connection, if available.
+    pub fn tls_negotiation(&self) -> Option<TlsNegotiation> {
+        self.inner.stream.tls_negotiation()
+    }
+
     /// the version number of the server in `libpq` format
     pub fn server_version_num(&self) -> Option<u32> {
         self.inner.stream.server_version_num

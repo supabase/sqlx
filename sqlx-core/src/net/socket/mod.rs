@@ -5,6 +5,7 @@ use std::pin::Pin;
 use std::task::{ready, Context, Poll};
 
 use crate::io::ReadBuf;
+use crate::net::tls::TlsNegotiation;
 use crate::net::SocketHost;
 pub use buffered::{BufferedSocket, WriteBuffer};
 use bytes::BufMut;
@@ -15,6 +16,11 @@ mod buffered;
 mod staggered;
 
 pub trait Socket: Send + Sync + Unpin + 'static {
+    /// Returns handshake metadata when the underlying transport exposes it.
+    fn tls_negotiation(&self) -> Option<TlsNegotiation> {
+        None
+    }
+
     fn try_read(&mut self, buf: &mut dyn ReadBuf) -> io::Result<usize>;
 
     fn try_write(&mut self, buf: &[u8]) -> io::Result<usize>;
@@ -158,6 +164,10 @@ impl WithSocket for SocketIntoBox {
 }
 
 impl<S: Socket + ?Sized> Socket for Box<S> {
+    fn tls_negotiation(&self) -> Option<TlsNegotiation> {
+        (**self).tls_negotiation()
+    }
+
     fn try_read(&mut self, buf: &mut dyn ReadBuf) -> io::Result<usize> {
         (**self).try_read(buf)
     }
