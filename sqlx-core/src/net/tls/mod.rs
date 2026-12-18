@@ -57,6 +57,23 @@ impl std::fmt::Display for CertificateInput {
     }
 }
 
+/// Wire identifier for a TLS protocol version.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TlsProtocolVersion(pub u16);
+
+/// Wire identifier for a TLS named group.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TlsNamedGroup(pub u16);
+
+/// Wire identifiers selected during a TLS handshake.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TlsNegotiation {
+    /// Negotiated TLS protocol version.
+    pub protocol_version: TlsProtocolVersion,
+    /// Negotiated named group, when the handshake used one and the provider reports it.
+    pub named_group: Option<TlsNamedGroup>,
+}
+
 pub struct TlsConfig<'a> {
     pub accept_invalid_certs: bool,
     pub accept_invalid_hostnames: bool,

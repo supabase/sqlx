@@ -9,7 +9,7 @@ use sqlx_core::net::tls::TlsConnector;
 use sqlx_core::net::UrlHost;
 pub use ssl_mode::PgSslMode;
 
-use crate::{connection::LogSettings, net::tls::CertificateInput};
+use crate::{connection::LogSettings, net::tls::CertificateInput, TlsNegotiation};
 
 mod connect;
 mod parse;
@@ -32,6 +32,7 @@ pub struct PgConnectOptions {
     pub(crate) log_settings: LogSettings,
     pub(crate) extra_float_digits: Option<Cow<'static, str>>,
     pub(crate) options: Option<String>,
+    pub(crate) required_tls: Option<TlsNegotiation>,
 }
 
 impl Default for PgConnectOptions {
@@ -111,6 +112,7 @@ impl PgConnectOptions {
             extra_float_digits: Some("2".into()),
             log_settings: Default::default(),
             options: var("PGOPTIONS").ok(),
+            required_tls: None,
         }
     }
 

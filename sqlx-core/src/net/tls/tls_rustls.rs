@@ -19,7 +19,7 @@ use rustls::{
 use crate::error::Error;
 use crate::io::ReadBuf;
 use crate::net::tls::util::StdSocket;
-use crate::net::tls::TlsConfig;
+use crate::net::tls::{TlsConfig, TlsNamedGroup, TlsNegotiation, TlsProtocolVersion};
 use crate::net::Socket;
 
 pub struct RustlsSocket<S: Socket> {
@@ -35,6 +35,12 @@ impl<S: Socket> RustlsSocket<S> {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                     ready!(self.inner.poll_ready(cx))?;
                 }
+                // A partial read can return success before rustls knows the negotiated
+                // group. Keep driving the handshake while the socket makes progress.
+                Ok((0, 0)) if self.state.is_handshaking() => {
+                    return Poll::Ready(Err(io::ErrorKind::WriteZero.into()));
+                }
+                Ok(_) if self.state.is_handshaking() => continue,
                 ready => return Poll::Ready(ready.map(|_| ())),
             }
         }
@@ -46,6 +52,16 @@ impl<S: Socket> RustlsSocket<S> {
 }
 
 impl<S: Socket> Socket for RustlsSocket<S> {
+    fn tls_negotiation(&self) -> Option<TlsNegotiation> {
+        Some(TlsNegotiation {
+            protocol_version: TlsProtocolVersion(self.state.protocol_version()?.into()),
+            named_group: self
+                .state
+                .negotiated_key_exchange_group()
+                .map(|group| TlsNamedGroup(group.name().into())),
+        })
+    }
+
     fn try_read(&mut self, buf: &mut dyn ReadBuf) -> io::Result<usize> {
         self.state.reader().read(buf.init_mut())
     }
@@ -120,6 +136,8 @@ pub async fn connector(tls_config: TlsConfig<'_>) -> Result<RustlsConnector, Err
         feature = "_tls-rustls-ring-webpki",
         feature = "_tls-rustls-ring-native-roots"
     ))]
+    // The ring features explicitly request this classical-only provider.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
 
     // Unwrapping is safe here because we use a default provider.
@@ -171,9 +189,10 @@ pub async fn connector(tls_config: TlsConfig<'_>) -> Result<RustlsConnector, Err
         }
 
         if tls_config.accept_invalid_hostnames {
-            let verifier = WebPkiServerVerifier::builder(Arc::new(cert_store))
-                .build()
-                .map_err(|err| Error::Tls(err.into()))?;
+            let verifier =
+                WebPkiServerVerifier::builder_with_provider(Arc::new(cert_store), provider)
+                    .build()
+                    .map_err(|err| Error::Tls(err.into()))?;
 
             if let Some(user_auth) = user_auth {
                 config
@@ -399,15 +418,18 @@ SmndpuEE
 MC4CAQAwBQYDK2VwBCIEID8jex+k7LAgC5JfhRHaleP+dhL1s4NemFDa1CMKvcuu
 -----END PRIVATE KEY-----";
 
-    /// A peer that takes every write and never sends anything.
+    /// A peer that accepts every write and goes silent after an optional first byte.
     #[derive(Default)]
     struct SilentPeer {
+        first_byte: Option<u8>,
         received: Vec<u8>,
     }
 
     impl Socket for SilentPeer {
-        fn try_read(&mut self, _buf: &mut dyn ReadBuf) -> io::Result<usize> {
-            Err(io::ErrorKind::WouldBlock.into())
+        fn try_read(&mut self, buf: &mut dyn ReadBuf) -> io::Result<usize> {
+            let byte = self.first_byte.take().ok_or(io::ErrorKind::WouldBlock)?;
+            buf.put_slice(&[byte]);
+            Ok(1)
         }
 
         fn try_write(&mut self, buf: &[u8]) -> io::Result<usize> {
@@ -453,12 +475,8 @@ MC4CAQAwBQYDK2VwBCIEID8jex+k7LAgC5JfhRHaleP+dhL1s4NemFDa1CMKvcuu
         );
     }
 
-    // A flush with nothing left to write used to read and wait for the peer to send something,
-    // so a close, which flushes first, never ended if the peer had nothing more to say (#4449).
-    #[test]
-    fn flush_and_shutdown_do_not_wait_for_a_silent_peer() {
+    fn test_connector() -> RustlsConnector {
         let mut cx = Context::from_waker(Waker::noop());
-
         // The client's config as `sslmode=require` builds it; loading no files, it's ready at once.
         let tls_config = TlsConfig {
             accept_invalid_certs: true,
@@ -467,11 +485,31 @@ MC4CAQAwBQYDK2VwBCIEID8jex+k7LAgC5JfhRHaleP+dhL1s4NemFDa1CMKvcuu
             client_cert_path: None,
             client_key_path: None,
         };
-        let Poll::Ready(Ok(RustlsConnector { config })) = pin!(connector(tls_config)).poll(&mut cx)
-        else {
+        let Poll::Ready(Ok(connector)) = pin!(connector(tls_config)).poll(&mut cx) else {
             panic!("`connector()` should be ready at once");
         };
+        connector
+    }
 
+    #[test]
+    fn partial_tls_record_does_not_complete_the_handshake() {
+        let peer = SilentPeer {
+            first_byte: Some(0x16), // First byte of a handshake record.
+            ..Default::default()
+        };
+        let connector = test_connector();
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(pin!(handshake(peer, "localhost", &connector))
+            .poll(&mut cx)
+            .is_pending());
+    }
+
+    // A flush with nothing left to write used to read and wait for the peer to send something,
+    // so a close, which flushes first, never ended if the peer had nothing more to say (#4449).
+    #[test]
+    fn flush_and_shutdown_do_not_wait_for_a_silent_peer() {
+        let mut cx = Context::from_waker(Waker::noop());
+        let RustlsConnector { config } = test_connector();
         let server_config = ServerConfig::builder_with_provider(config.crypto_provider().clone())
             .with_safe_default_protocol_versions()
             .unwrap()

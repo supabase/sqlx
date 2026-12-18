@@ -3,7 +3,8 @@ use futures_util::{Stream, StreamExt, TryStreamExt};
 use sqlx::postgres::types::Oid;
 use sqlx::postgres::{
     PgAdvisoryLock, PgConnectOptions, PgConnection, PgDatabaseError, PgErrorPosition, PgListener,
-    PgPoolOptions, PgRow, PgSeverity, Postgres, PG_COPY_MAX_DATA_LEN,
+    PgPoolOptions, PgRow, PgSeverity, PgSslMode, PgTlsKeyExchangeMismatch, Postgres, TlsNamedGroup,
+    TlsNegotiation, TlsProtocolVersion, PG_COPY_MAX_DATA_LEN,
 };
 use sqlx::{Column, Connection, Executor, Row, SqlSafeStr, Statement, TypeInfo};
 use sqlx_core::sql_str::AssertSqlSafe;
@@ -98,6 +99,83 @@ async fn tls_hostaddr_preserves_verification() -> anyhow::Result<()> {
         }
     }
 
+    Ok(())
+}
+
+fn rejected_negotiation(error: sqlx::Error) -> Option<TlsNegotiation> {
+    let sqlx::Error::Tls(source) = error else {
+        panic!("expected TLS rejection, got {error:?}");
+    };
+    source
+        .downcast_ref::<PgTlsKeyExchangeMismatch>()
+        .expect("key exchange mismatch")
+        .negotiated
+}
+
+#[sqlx_macros::test]
+#[ignore = "requires the Supabase driver classical and hybrid TLS fixtures"]
+async fn tls_key_exchange_is_checked_on_every_connection() -> anyhow::Result<()> {
+    const TLS_1_2: TlsProtocolVersion = TlsProtocolVersion(0x0303);
+    const TLS_1_3: TlsProtocolVersion = TlsProtocolVersion(0x0304);
+    const X25519_MLKEM_768: TlsNamedGroup = TlsNamedGroup(0x11ec);
+
+    let classical = env::var("DATABASE_URL")?
+        .parse::<PgConnectOptions>()?
+        .ssl_mode(PgSslMode::VerifyFull);
+    let hybrid = classical
+        .clone()
+        .port(env::var("SQLX_TEST_HYBRID_PORT")?.parse()?)
+        .require_tls_key_exchange(TLS_1_3, X25519_MLKEM_768);
+
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(hybrid.clone())
+        .await?;
+    let mut conn = pool.acquire().await?;
+    assert_eq!(
+        conn.tls_negotiation(),
+        Some(TlsNegotiation {
+            protocol_version: TLS_1_3,
+            named_group: Some(X25519_MLKEM_768),
+        })
+    );
+    let value: i32 = sqlx::query_scalar("select 1").fetch_one(&mut *conn).await?;
+    assert_eq!(value, 1);
+
+    // Keep the address pinned while changing the expected server identity.
+    let wrong_host = hybrid.clone().host("wrong.example");
+    assert!(matches!(PgConnection::connect_with(&wrong_host).await,
+        Err(sqlx::Error::Io(err)) if err.kind() == std::io::ErrorKind::InvalidData));
+
+    let wrong_version = hybrid.require_tls_key_exchange(TLS_1_2, X25519_MLKEM_768);
+    let error = PgConnection::connect_with(&wrong_version)
+        .await
+        .unwrap_err();
+    assert_eq!(rejected_negotiation(error), conn.tls_negotiation());
+
+    // Force the pool to replace its working connection against a classical-only peer.
+    let strict = classical
+        .clone()
+        .require_tls_key_exchange(TLS_1_3, X25519_MLKEM_768);
+    pool.set_connect_options(strict.clone());
+    conn.close().await?;
+    let rejected = rejected_negotiation(pool.acquire().await.unwrap_err());
+    pool.close().await;
+
+    // A bad password would produce a database error if we reached authentication.
+    let bad_password = strict.password("placeholder-wrong-password");
+    let error = PgConnection::connect_with(&bad_password).await.unwrap_err();
+    assert_eq!(rejected_negotiation(error), rejected);
+
+    let mut compatible = PgConnection::connect_with(&classical).await?;
+    assert_eq!(compatible.tls_negotiation(), rejected);
+    let negotiated = compatible.tls_negotiation().expect("rustls handshake");
+    assert_eq!(negotiated.protocol_version, TLS_1_3);
+    assert_ne!(
+        negotiated.named_group.expect("named group"),
+        X25519_MLKEM_768
+    );
+    compatible.ping().await?;
     Ok(())
 }
 
