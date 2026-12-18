@@ -5,7 +5,7 @@ use crate::net::tls::{self, TlsConfig};
 use crate::net::{Socket, SocketIntoBox, WithSocket};
 
 use crate::message::SslRequest;
-use crate::{PgConnectOptions, PgSslMode};
+use crate::{PgConnectOptions, PgSslMode, PgTlsKeyExchangeMismatch, TlsNegotiation};
 
 pub struct MaybeUpgradeTls<'a>(pub &'a PgConnectOptions);
 
@@ -72,6 +72,19 @@ async fn maybe_upgrade<S: Socket>(
     };
 
     tls::handshake(socket, options.host.stripped(), connector, SocketIntoBox).await
+}
+
+pub(super) fn verify_key_exchange(
+    required: TlsNegotiation,
+    negotiated: Option<TlsNegotiation>,
+) -> Result<(), Error> {
+    if negotiated != Some(required) {
+        return Err(Error::Tls(Box::new(PgTlsKeyExchangeMismatch {
+            required,
+            negotiated,
+        })));
+    }
+    Ok(())
 }
 
 async fn request_upgrade(
@@ -163,6 +176,41 @@ mod tests {
         match fut.as_mut().poll(&mut cx) {
             Poll::Ready(val) => val,
             Poll::Pending => panic!("test future was pending unexpectedly"),
+        }
+    }
+
+    #[test]
+    fn required_key_exchange_rejects_missing_evidence() {
+        let required = TlsNegotiation {
+            protocol_version: 0x0304,
+            named_group: Some(0x11ec),
+        };
+        let missing_group = TlsNegotiation {
+            named_group: None,
+            ..required
+        };
+        for actual in [None, Some(missing_group)] {
+            assert!(matches!(
+                verify_key_exchange(required, actual),
+                Err(Error::Tls(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn required_key_exchange_rejects_weaker_ssl_modes_before_connecting() {
+        for mode in [
+            PgSslMode::Disable,
+            PgSslMode::Allow,
+            PgSslMode::Prefer,
+            PgSslMode::Require,
+            PgSslMode::VerifyCa,
+        ] {
+            let options = PgConnectOptions::new_without_pgpass()
+                .require_tls_key_exchange(0x0304, 0x11ec)
+                .ssl_mode(mode);
+            let result = poll_immediate(crate::PgConnection::establish(&options));
+            assert!(matches!(result, Err(Error::Configuration(_))));
         }
     }
 

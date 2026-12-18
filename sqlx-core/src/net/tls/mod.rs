@@ -14,6 +14,15 @@ mod tls_native_tls;
 
 mod util;
 
+/// Wire identifiers selected during a TLS handshake.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TlsNegotiation {
+    /// Negotiated TLS protocol version.
+    pub protocol_version: u16,
+    /// Negotiated named group, when the handshake used one and the provider reports it.
+    pub named_group: Option<u16>,
+}
+
 /// X.509 Certificate input, either a file path or a PEM encoded inline certificate(s).
 #[derive(Clone, Debug)]
 pub enum CertificateInput {

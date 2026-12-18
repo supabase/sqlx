@@ -16,7 +16,7 @@ use crate::message::{
 use crate::statement::PgStatementMetadata;
 use crate::transaction::Transaction;
 use crate::types::Oid;
-use crate::{PgConnectOptions, PgTypeInfo, Postgres};
+use crate::{PgConnectOptions, PgTypeInfo, Postgres, TlsNegotiation};
 
 pub(crate) use sqlx_core::connection::*;
 use sqlx_core::sql_str::SqlSafeStr;
@@ -85,6 +85,14 @@ pub(crate) struct TableData {
 }
 
 impl PgConnection {
+    /// Returns the TLS protocol and named group negotiated on this physical connection.
+    ///
+    /// Returns `None` for plaintext and for TLS backends that do not report the
+    /// handshake parameters. Currently only rustls reports them.
+    pub fn tls_negotiation(&self) -> Option<TlsNegotiation> {
+        self.inner.stream.tls_negotiation()
+    }
+
     /// the version number of the server in `libpq` format
     pub fn server_version_num(&self) -> Option<u32> {
         self.inner.stream.server_version_num

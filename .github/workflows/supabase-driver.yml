@@ -86,11 +86,25 @@ jobs:
               --features postgres,macros,runtime-tokio,tls-rustls-ring \
               --test postgres -- --ignored --exact "$test"
           done
+      - name: Check hybrid and classical PostgreSQL connections with AWS-LC
+        env:
+          DATABASE_URL: postgres://postgres:password@sqlx.test:5432/sqlx?hostaddr=127.0.0.1&sslmode=verify-full&sslrootcert=.%2Ftests%2Fcerts%2Fca.crt
+          SQLX_TEST_HYBRID_PORT: 5433
+        run: |
+          docker build --build-arg VERSION=18 -t sqlx-hybrid -f tests/postgres/Dockerfile tests
+          docker run -d -p "127.0.0.1:$SQLX_TEST_HYBRID_PORT:5432" --name supabase-driver-hybrid \
+            -e POSTGRES_DB=sqlx -e POSTGRES_PASSWORD=password sqlx-hybrid \
+            -c ssl=on -c ssl_cert_file=/var/lib/postgresql/server.crt \
+            -c ssl_key_file=/var/lib/postgresql/server.key -c ssl_groups=X25519MLKEM768
+          timeout 60 bash -c 'until docker exec supabase-driver-hybrid pg_isready -h 127.0.0.1; do sleep 1; done'
+          cargo +1.95.0 test --locked --no-default-features \
+            --features postgres,macros,runtime-tokio,tls-rustls-aws-lc-rs \
+            --test postgres -- --ignored --exact tls_key_exchange_is_checked_on_every_connection
       - name: Minimum supported compiler
         run: |
           rustup toolchain install 1.94 --profile minimal
           cargo +1.94 check --locked -p sqlx-core -p sqlx-postgres --lib \
             --no-default-features --features sqlx-core/_rt-tokio,sqlx-core/_tls-rustls-ring-webpki
-      - name: Stop PostgreSQL fixture
+      - name: Stop PostgreSQL fixtures
         if: always()
-        run: docker rm --force supabase-driver-postgres
+        run: docker rm --force supabase-driver-postgres supabase-driver-hybrid

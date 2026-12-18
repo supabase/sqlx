@@ -1,13 +1,13 @@
 use crate::HashMap;
 
 use crate::common::StatementCache;
-use crate::connection::{sasl, stream::PgStream};
+use crate::connection::{sasl, stream::PgStream, tls};
 use crate::error::Error;
 use crate::io::StatementId;
 use crate::message::{
     Authentication, BackendKeyData, BackendMessageFormat, Password, ReadyForQuery, Startup,
 };
-use crate::{PgConnectOptions, PgConnection};
+use crate::{PgConnectOptions, PgConnection, PgSslMode};
 
 use super::PgConnectionInner;
 
@@ -16,8 +16,19 @@ use super::PgConnectionInner;
 
 impl PgConnection {
     pub(crate) async fn establish(options: &PgConnectOptions) -> Result<Self, Error> {
-        // Upgrade to TLS if we were asked to and the server supports it
+        let required = options.ssl_options.required_tls;
+        if required.is_some() && !matches!(options.get_ssl_mode(), PgSslMode::VerifyFull) {
+            return Err(Error::Configuration(
+                "require_tls_key_exchange requires sslmode=verify-full".into(),
+            ));
+        }
+
         let mut stream = PgStream::connect(options).await?;
+
+        // Startup contains the username and database, even before authentication.
+        if let Some(required) = required {
+            tls::verify_key_exchange(required, stream.tls_negotiation())?;
+        }
 
         // To begin a session, a frontend opens a connection to the server
         // and sends a startup message.

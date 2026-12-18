@@ -5,7 +5,7 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use sqlx_core::net::tls::TlsConnector;
+use sqlx_core::net::tls::{TlsConnector, TlsNegotiation};
 use sqlx_core::net::UrlHost;
 pub use ssl_mode::PgSslMode;
 
@@ -43,6 +43,7 @@ impl Default for PgConnectOptions {
 #[derive(Debug, Clone)]
 pub(crate) struct SslOptions {
     pub(crate) ssl_mode: PgSslMode,
+    pub(crate) required_tls: Option<TlsNegotiation>,
     pub(crate) ssl_root_cert: Option<CertificateInput>,
     pub(crate) ssl_client_cert: Option<CertificateInput>,
     pub(crate) ssl_client_key: Option<CertificateInput>,
@@ -104,6 +105,7 @@ impl PgConnectOptions {
                     .ok()
                     .and_then(|v| v.parse().ok())
                     .unwrap_or_default(),
+                required_tls: None,
                 cached_connector: Arc::new(OnceLock::new()),
             },
             statement_cache_capacity: 100,
@@ -265,6 +267,29 @@ impl PgConnectOptions {
     /// ```
     pub fn ssl_mode(mut self, mode: PgSslMode) -> Self {
         self.ssl_options_mut().ssl_mode = mode;
+        self
+    }
+
+    /// Require an exact TLS protocol version and named group by their wire identifiers.
+    ///
+    /// This checks the negotiated result before sending the PostgreSQL startup message.
+    /// It leaves the groups offered by the TLS provider unchanged. Connections fail if
+    /// the SSL mode is not [`PgSslMode::VerifyFull`] or the backend cannot report both
+    /// values. Only rustls currently reports them.
+    ///
+    /// The requirement is disabled by default and is not serialized into connection URLs.
+    ///
+    /// ```rust
+    /// # use sqlx_postgres::{PgConnectOptions, PgSslMode};
+    /// let options = PgConnectOptions::new()
+    ///     .ssl_mode(PgSslMode::VerifyFull)
+    ///     .require_tls_key_exchange(0x0304, 0x11ec); // TLS 1.3, X25519MLKEM768
+    /// ```
+    pub fn require_tls_key_exchange(mut self, protocol_version: u16, named_group: u16) -> Self {
+        self.ssl_options_mut().required_tls = Some(TlsNegotiation {
+            protocol_version,
+            named_group: Some(named_group),
+        });
         self
     }
 
