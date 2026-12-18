@@ -1,7 +1,9 @@
 //! Optional PostgreSQL key exchange policy, independent of the cached TLS connector.
 
 use crate::error::Error;
-use crate::{PgConnectOptions, PgConnection, PgSslMode, TlsNegotiation};
+use crate::{
+    PgConnectOptions, PgConnection, PgSslMode, TlsNamedGroup, TlsNegotiation, TlsProtocolVersion,
+};
 
 /// The negotiated TLS parameters did not meet the client's
 /// [key exchange requirement](crate::PgConnectOptions::require_tls_key_exchange).
@@ -27,12 +29,19 @@ impl PgConnectOptions {
     /// The requirement is disabled by default and is not serialized into connection URLs.
     ///
     /// ```rust
-    /// # use sqlx_postgres::{PgConnectOptions, PgSslMode};
+    /// use sqlx_postgres::{PgConnectOptions, PgSslMode, TlsNamedGroup, TlsProtocolVersion};
+    ///
+    /// let tls_1_3 = TlsProtocolVersion(0x0304);
+    /// let x25519_mlkem_768 = TlsNamedGroup(0x11ec);
     /// let options = PgConnectOptions::new()
     ///     .ssl_mode(PgSslMode::VerifyFull)
-    ///     .require_tls_key_exchange(0x0304, 0x11ec); // TLS 1.3, X25519MLKEM768
+    ///     .require_tls_key_exchange(tls_1_3, x25519_mlkem_768);
     /// ```
-    pub fn require_tls_key_exchange(mut self, protocol_version: u16, named_group: u16) -> Self {
+    pub fn require_tls_key_exchange(
+        mut self,
+        protocol_version: TlsProtocolVersion,
+        named_group: TlsNamedGroup,
+    ) -> Self {
         self.required_tls = Some(TlsNegotiation {
             protocol_version,
             named_group: Some(named_group),
@@ -80,13 +89,16 @@ mod tests {
     use super::*;
     use futures_util::FutureExt;
 
+    const TLS_1_3: TlsProtocolVersion = TlsProtocolVersion(0x0304);
+    const X25519_MLKEM_768: TlsNamedGroup = TlsNamedGroup(0x11ec);
+
     #[test]
     fn required_key_exchange_rejects_missing_evidence() {
         let options = PgConnectOptions::new_without_pgpass()
             .ssl_mode(PgSslMode::VerifyFull)
-            .require_tls_key_exchange(0x0304, 0x11ec);
+            .require_tls_key_exchange(TLS_1_3, X25519_MLKEM_768);
         let missing_group = TlsNegotiation {
-            protocol_version: 0x0304,
+            protocol_version: TLS_1_3,
             named_group: None,
         };
         for actual in [None, Some(missing_group)] {
@@ -107,7 +119,7 @@ mod tests {
             PgSslMode::VerifyCa,
         ] {
             let options = PgConnectOptions::new_without_pgpass()
-                .require_tls_key_exchange(0x0304, 0x11ec)
+                .require_tls_key_exchange(TLS_1_3, X25519_MLKEM_768)
                 .ssl_mode(mode);
             let result = PgConnection::establish(&options).now_or_never();
             assert!(matches!(result, Some(Err(Error::Configuration(_)))));

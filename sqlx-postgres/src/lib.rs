@@ -60,7 +60,7 @@ pub use message::PgSeverity;
 pub use options::{PgConnectOptions, PgSslMode};
 pub use query_result::PgQueryResult;
 pub use row::PgRow;
-pub use sqlx_core::net::tls::TlsNegotiation;
+pub use sqlx_core::net::tls::{TlsNamedGroup, TlsNegotiation, TlsProtocolVersion};
 pub use statement::PgStatement;
 pub use tls_key_exchange::PgTlsKeyExchangeMismatch;
 pub use transaction::PgTransactionManager;

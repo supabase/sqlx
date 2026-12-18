@@ -19,7 +19,7 @@ use rustls::{
 use crate::error::Error;
 use crate::io::ReadBuf;
 use crate::net::tls::util::StdSocket;
-use crate::net::tls::{TlsConfig, TlsNegotiation};
+use crate::net::tls::{TlsConfig, TlsNamedGroup, TlsNegotiation, TlsProtocolVersion};
 use crate::net::Socket;
 
 pub struct RustlsSocket<S: Socket> {
@@ -54,11 +54,11 @@ impl<S: Socket> RustlsSocket<S> {
 impl<S: Socket> Socket for RustlsSocket<S> {
     fn tls_negotiation(&self) -> Option<TlsNegotiation> {
         Some(TlsNegotiation {
-            protocol_version: self.state.protocol_version()?.into(),
+            protocol_version: TlsProtocolVersion(self.state.protocol_version()?.into()),
             named_group: self
                 .state
                 .negotiated_key_exchange_group()
-                .map(|group| group.name().into()),
+                .map(|group| TlsNamedGroup(group.name().into())),
         })
     }
 

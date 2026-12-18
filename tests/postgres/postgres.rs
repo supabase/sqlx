@@ -3,8 +3,8 @@ use futures_util::{Stream, StreamExt, TryStreamExt};
 use sqlx::postgres::types::Oid;
 use sqlx::postgres::{
     PgAdvisoryLock, PgConnectOptions, PgConnection, PgDatabaseError, PgErrorPosition, PgListener,
-    PgPoolOptions, PgRow, PgSeverity, PgSslMode, PgTlsKeyExchangeMismatch, Postgres,
-    TlsNegotiation, PG_COPY_MAX_DATA_LEN,
+    PgPoolOptions, PgRow, PgSeverity, PgSslMode, PgTlsKeyExchangeMismatch, Postgres, TlsNamedGroup,
+    TlsNegotiation, TlsProtocolVersion, PG_COPY_MAX_DATA_LEN,
 };
 use sqlx::{Column, Connection, Executor, Row, SqlSafeStr, Statement, TypeInfo};
 use sqlx_core::sql_str::AssertSqlSafe;
@@ -115,8 +115,9 @@ fn rejected_negotiation(error: sqlx::Error) -> Option<TlsNegotiation> {
 #[sqlx_macros::test]
 #[ignore = "requires the Supabase driver classical and hybrid TLS fixtures"]
 async fn tls_key_exchange_is_checked_on_every_connection() -> anyhow::Result<()> {
-    const TLS_1_3: u16 = 0x0304;
-    const X25519_MLKEM_768: u16 = 0x11ec;
+    const TLS_1_2: TlsProtocolVersion = TlsProtocolVersion(0x0303);
+    const TLS_1_3: TlsProtocolVersion = TlsProtocolVersion(0x0304);
+    const X25519_MLKEM_768: TlsNamedGroup = TlsNamedGroup(0x11ec);
 
     let classical = env::var("DATABASE_URL")?
         .parse::<PgConnectOptions>()?
@@ -146,7 +147,7 @@ async fn tls_key_exchange_is_checked_on_every_connection() -> anyhow::Result<()>
     assert!(matches!(PgConnection::connect_with(&wrong_host).await,
         Err(sqlx::Error::Io(err)) if err.kind() == std::io::ErrorKind::InvalidData));
 
-    let wrong_version = hybrid.require_tls_key_exchange(0x0303, X25519_MLKEM_768);
+    let wrong_version = hybrid.require_tls_key_exchange(TLS_1_2, X25519_MLKEM_768);
     let error = PgConnection::connect_with(&wrong_version)
         .await
         .unwrap_err();
