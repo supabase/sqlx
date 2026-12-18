@@ -9,7 +9,7 @@ use crate::message::{
     ParameterStatus, ReceivedMessage,
 };
 use crate::net::{self, BufferedSocket, Socket};
-use crate::{PgConnectOptions, PgDatabaseError, PgSeverity};
+use crate::{PgConnectOptions, PgDatabaseError, PgSeverity, TlsNegotiation};
 use futures_channel::mpsc::UnboundedSender;
 use futures_util::SinkExt;
 use log::Level;
@@ -37,10 +37,13 @@ pub struct PgStream {
     pub(crate) parameter_statuses: BTreeMap<String, String>,
 
     pub(crate) server_version_num: Option<u32>,
+    pub(crate) tls_negotiation: Option<TlsNegotiation>,
 }
 
 impl PgStream {
     pub(super) async fn connect(options: &PgConnectOptions) -> Result<Self, Error> {
+        options.validate_tls_requirement()?;
+
         let socket_result = match options.make_socket_path() {
             Some(ref path) => net::connect_uds(path, MaybeUpgradeTls(options)).await?,
             None => {
@@ -57,11 +60,16 @@ impl PgStream {
 
         let socket = socket_result?;
 
+        // Check the physical connection before Startup discloses the username and database.
+        let tls_negotiation = socket.tls_negotiation();
+        options.check_tls_negotiation(tls_negotiation)?;
+
         Ok(Self {
             inner: BufferedSocket::new(socket),
             notifications: None,
             parameter_statuses: BTreeMap::default(),
             server_version_num: None,
+            tls_negotiation,
         })
     }
 

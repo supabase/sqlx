@@ -7,20 +7,6 @@ use sqlx_core::bytes::Bytes;
 pub(crate) use sqlx_core::error::*;
 
 use crate::message::{BackendMessage, BackendMessageFormat, Notice, PgSeverity};
-use crate::TlsNegotiation;
-
-/// The negotiated TLS parameters did not meet the client's
-/// [key exchange requirement](crate::PgConnectOptions::require_tls_key_exchange).
-///
-/// This is the source of [`Error::Tls`] when the driver rejects the negotiation.
-#[derive(Debug, thiserror::Error)]
-#[error("TLS key exchange mismatch: expected {required:?}, got {negotiated:?}")]
-pub struct PgTlsKeyExchangeMismatch {
-    /// The protocol version and group required by the client.
-    pub required: TlsNegotiation,
-    /// The selected values, or `None` if the backend did not report them.
-    pub negotiated: Option<TlsNegotiation>,
-}
 
 /// An error returned from the PostgreSQL database.
 pub struct PgDatabaseError(pub(crate) Notice);

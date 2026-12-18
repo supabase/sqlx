@@ -1,5 +1,4 @@
 use crate::error::Error;
-use crate::net::tls::TlsNegotiation;
 use crate::net::Socket;
 use bytes::BytesMut;
 use std::ops::ControlFlow;
@@ -44,11 +43,6 @@ impl<S: Socket> BufferedSocket<S> {
                 available: BytesMut::with_capacity(DEFAULT_BUF_SIZE),
             },
         }
-    }
-
-    /// Returns TLS handshake metadata from the underlying socket.
-    pub fn tls_negotiation(&self) -> Option<TlsNegotiation> {
-        self.socket.tls_negotiation()
     }
 
     pub async fn read_buffered(&mut self, len: usize) -> Result<BytesMut, Error> {
